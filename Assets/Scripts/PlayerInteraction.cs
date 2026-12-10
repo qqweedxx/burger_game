@@ -1,12 +1,11 @@
 using UnityEngine;
-using static System.Collections.Specialized.BitVector32;
 
 public class PlayerInteraction : MonoBehaviour
 {
     public Transform carryPoint;
-    public float pickupRange = 1f; 
+    public float pickupRange = 1f;
 
-    private Ingredient heldIngredient = null; 
+    private Ingredient heldIngredient = null;
 
     void Update()
     {
@@ -28,10 +27,12 @@ public class PlayerInteraction : MonoBehaviour
         Collider2D[] itemsNearby = Physics2D.OverlapCircleAll(transform.position, pickupRange);
 
         Ingredient closestIngredient = null;
+        PlateStack closestStack = null;
         float closestDistance = Mathf.Infinity;
 
         foreach (Collider2D item in itemsNearby)
         {
+            // Ищем ингредиенты (включая тарелки на столе)
             Ingredient ingredient = item.GetComponent<Ingredient>();
             if (ingredient != null && ingredient != heldIngredient)
             {
@@ -40,18 +41,45 @@ public class PlayerInteraction : MonoBehaviour
                 {
                     closestDistance = distance;
                     closestIngredient = ingredient;
+                    closestStack = null;
+                }
+            }
+
+            // Ищем стопку тарелок
+            PlateStack stack = item.GetComponent<PlateStack>();
+            if (stack != null && heldIngredient == null)
+            {
+                float distance = Vector2.Distance(transform.position, item.transform.position);
+                if (distance < closestDistance)
+                {
+                    closestDistance = distance;
+                    closestStack = stack;
+                    closestIngredient = null;
                 }
             }
         }
 
+        // Если нашли стопку — просим ее поставить тарелку на стол!
+        if (closestStack != null)
+        {
+            closestStack.TrySpawnPlate();
+            return;
+        }
+
+        // Если нашли ингредиент или тарелку на столе — берем в руки
         if (closestIngredient != null)
         {
+            // Если это тарелка со стола — освобождаем стол
+            Plate plateScript = closestIngredient.GetComponent<Plate>();
+            if (plateScript != null && plateScript.mySpot != null)
+            {
+                plateScript.mySpot.hasPlate = false;
+            }
+
             if (closestIngredient.isInfinite)
             {
                 GameObject newItem = Instantiate(closestIngredient.gameObject);
-
                 newItem.GetComponent<Ingredient>().isInfinite = false;
-
                 heldIngredient = newItem.GetComponent<Ingredient>();
             }
             else
@@ -74,35 +102,29 @@ public class PlayerInteraction : MonoBehaviour
         if (heldIngredient != null)
         {
             Collider2D[] itemsNearby = Physics2D.OverlapCircleAll(transform.position, pickupRange);
-            bool isNearTrash = false;
 
-            foreach (Collider2D item in itemsNearby)
-            {
-                if (item.GetComponent<TrashCan>() != null)
-                {
-                    isNearTrash = true;
-                    break;
-                }
-            }
-
-            if (isNearTrash)
-            {
-                Destroy(heldIngredient.gameObject); 
-                heldIngredient = null; 
-                return; 
-            }
-
+            TrashCan targetTrash = null;
             Station targetStation = null;
+
             foreach (Collider2D item in itemsNearby)
             {
+                TrashCan trash = item.GetComponent<TrashCan>();
+                if (trash != null && targetTrash == null) targetTrash = trash;
+
                 Station station = item.GetComponent<Station>();
-                if (station != null && !station.hasItem)
-                {
-                    targetStation = station;
-                    break;
-                }
+                if (station != null && !station.hasItem && targetStation == null) targetStation = station;
             }
 
+            // Выкидываем в мусорку
+            if (targetTrash != null && targetTrash.isOpen)
+            {
+                Destroy(heldIngredient.gameObject);
+                heldIngredient = null;
+                targetTrash.CloseLid();
+                return;
+            }
+
+            // Кладем на стол или на пол
             heldIngredient.transform.SetParent(null);
 
             ItemWiggle wiggle = heldIngredient.GetComponent<ItemWiggle>();
